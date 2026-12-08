@@ -1,0 +1,27 @@
+{
+  "name": "mininet",
+  "version": "1.0.0",
+  "description": "MiniNet \u2014 r\u00e9seau social \u00e0 composants et connecteurs (Projet ASA 2025/2026)",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "seed": "node scripts/seed.js",
+    "test": "node --test test/mininet.test.js",
+    "check:arch": "node scripts/check-conformance.js",
+    "arch:scaffold": "node scripts/acme-scaffold.js",
+    "reset": "rm -rf data"
+  },
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "express": "^5.3.0",
+    "js-yaml": "^5.5.0",
+    "jsonwebtoken": "^9.0.3",
+    "swagger-ui-express": "^5.0.1"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  }
+}

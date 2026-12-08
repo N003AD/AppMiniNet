@@ -1,0 +1,495 @@
+openapi: 3.0.3
+info:
+  title: MiniNet API
+  version: 1.0.0
+  description: |
+    API REST du mini réseau social **MiniNet** (Projet ASA 2025/2026 – architecture composants & connecteurs).
+
+    Cette API est exposée par le composant **ApiGateway** (connecteur `RestApi`). Chaque route est traduite en
+    appel de procédure vers un composant métier (UserManager, PostManager, FriendshipManager, FeedService,
+    MessageService, NotificationService, RecommendationService, MediaStore).
+
+    **Authentification** : obtenez un jeton via `POST /auth/login` puis cliquez sur **Authorize** et collez-le.
+    Comptes de démo (après `npm run seed`) : `cheikh`, `fatou`, `mamadou`, `soda`, `anta` — mot de passe `password123`.
+
+    **Temps réel** : `GET /stream` (Server-Sent Events) pousse les événements `message`, `notification` et `feed`.
+  contact: { name: Promotion ALMA M2 – Projet ASA }
+servers:
+  - url: /api/v1
+    description: Serveur courant
+tags:
+  - { name: Auth, description: Inscription et authentification (UserManager, AuthService) }
+  - { name: Users, description: Profils et recherche (UserManager) }
+  - { name: Posts, description: Publications, likes et commentaires (PostManager) }
+  - { name: Feed, description: Fil d'actualité et tendances (FeedService, RecommendationService) }
+  - { name: Friends, description: Graphe d'amitié et suggestions (FriendshipManager, RecommendationService) }
+  - { name: Messages, description: Messagerie privée (MessageService) }
+  - { name: Notifications, description: Notifications persistantes (NotificationService) }
+  - { name: Media, description: Téléversement d'images (MediaStore) }
+  - { name: Realtime, description: Flux Server-Sent Events (RealtimeGateway) }
+  - { name: Architecture, description: Introspection de l'architecture en cours d'exécution }
+  - { name: System, description: Supervision }
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: État du service
+      security: []
+      responses:
+        '200':
+          description: Service opérationnel
+          content: { application/json: { schema: { type: object, properties: { status: { type: string, example: ok }, time: { type: integer, example: 1767225600000 } } } } }
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Créer un compte
+      description: Valide les données, hache le mot de passe (AuthService), persiste (Storage) et publie `user.registered` sur le bus.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+            example: { username: lea_dev, email: lea@example.com, displayName: Léa Martin, password: secret123 }
+      responses:
+        '201': { description: Compte créé, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Se connecter
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+            example: { login: cheikh, password: password123 }
+      responses:
+        '200': { description: Connexion réussie, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Profil de l'utilisateur connecté (avec email)
+      responses:
+        '200': { description: Utilisateur courant, content: { application/json: { schema: { $ref: '#/components/schemas/Me' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /users:
+    get:
+      tags: [Users]
+      summary: Rechercher des utilisateurs
+      description: Sans paramètre `q`, renvoie les derniers inscrits.
+      parameters: [{ name: q, in: query, schema: { type: string }, description: Fragment de nom ou de pseudo, example: ali }]
+      responses:
+        '200': { description: Liste d'utilisateurs, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/User' } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /users/me:
+    patch:
+      tags: [Users]
+      summary: Modifier son profil
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ProfileUpdate' } } }
+      responses:
+        '200': { description: Profil mis à jour, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
+        '422': { $ref: '#/components/responses/Validation' }
+  /users/{id}:
+    get:
+      tags: [Users]
+      summary: Profil public, statistiques et relation avec l'utilisateur connecté
+      parameters: [{ $ref: '#/components/parameters/UserId' }]
+      responses:
+        '200': { description: Profil, content: { application/json: { schema: { $ref: '#/components/schemas/Profile' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /users/{id}/posts:
+    get:
+      tags: [Users]
+      summary: Publications d'un utilisateur
+      parameters: [{ $ref: '#/components/parameters/UserId' }, { $ref: '#/components/parameters/Before' }]
+      responses:
+        '200': { description: Publications (20 max), content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Post' } } } } }
+  /posts:
+    post:
+      tags: [Posts]
+      summary: Publier un message court
+      description: Types `text`, `image` (champ `mediaUrl`, URL http(s) ou `/uploads/...` issue de `POST /media`) ou `link` (`linkUrl`). 280 caractères max. Publie `post.created`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PostCreate' }
+            examples:
+              texte: { value: { kind: text, content: Bonjour MiniNet ! } }
+              lien: { value: { kind: link, content: Une lecture sur les architectures, linkUrl: 'https://www.cs.cmu.edu/~acme/' } }
+      responses:
+        '201': { description: Publication créée, content: { application/json: { schema: { $ref: '#/components/schemas/Post' } } } }
+        '422': { $ref: '#/components/responses/Validation' }
+  /posts/{id}:
+    parameters: [{ $ref: '#/components/parameters/PostId' }]
+    get:
+      tags: [Posts]
+      summary: Lire une publication
+      responses:
+        '200': { description: Publication, content: { application/json: { schema: { $ref: '#/components/schemas/Post' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Posts]
+      summary: Supprimer sa publication
+      responses:
+        '204': { description: Supprimée }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /posts/{id}/like:
+    parameters: [{ $ref: '#/components/parameters/PostId' }]
+    put:
+      tags: [Posts]
+      summary: Aimer une publication (idempotent)
+      description: Publie `post.liked` (notification de l'auteur via le bus).
+      responses:
+        '200': { description: Publication mise à jour, content: { application/json: { schema: { $ref: '#/components/schemas/Post' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Posts]
+      summary: Retirer son like
+      responses:
+        '200': { description: Publication mise à jour, content: { application/json: { schema: { $ref: '#/components/schemas/Post' } } } }
+  /posts/{id}/comments:
+    parameters: [{ $ref: '#/components/parameters/PostId' }]
+    get:
+      tags: [Posts]
+      summary: Lister les commentaires
+      responses:
+        '200': { description: Commentaires, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Comment' } } } } }
+    post:
+      tags: [Posts]
+      summary: Commenter (200 caractères max)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [content], properties: { content: { type: string, maxLength: 200, example: Bravo ! } } } } }
+      responses:
+        '201': { description: Commentaire créé, content: { application/json: { schema: { $ref: '#/components/schemas/Comment' } } } }
+        '422': { $ref: '#/components/responses/Validation' }
+  /feed:
+    get:
+      tags: [Feed]
+      summary: Fil d'actualité (moi + amis)
+      parameters: [{ $ref: '#/components/parameters/Before' }]
+      responses:
+        '200': { description: Page du fil, content: { application/json: { schema: { $ref: '#/components/schemas/FeedPage' } } } }
+  /trending:
+    get:
+      tags: [Feed]
+      summary: Publications tendance
+      responses:
+        '200': { description: Publications populaires, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Post' } } } } }
+  /friends:
+    get:
+      tags: [Friends]
+      summary: Liste de mes amis
+      responses:
+        '200': { description: Amis, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/User' } } } } }
+  /friends/suggestions:
+    get:
+      tags: [Friends]
+      summary: Suggestions d'amis (amis en commun)
+      responses:
+        '200': { description: Suggestions, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Suggestion' } } } } }
+  /friends/requests:
+    get:
+      tags: [Friends]
+      summary: Demandes d'amis reçues et envoyées
+      responses:
+        '200': { description: Demandes, content: { application/json: { schema: { type: object, properties: { incoming: { type: array, items: { $ref: '#/components/schemas/User' } }, outgoing: { type: array, items: { $ref: '#/components/schemas/User' } } } } } } }
+    post:
+      tags: [Friends]
+      summary: Envoyer une demande d'ami
+      description: Si l'autre personne a déjà demandé, l'amitié est acceptée automatiquement. Publie `friend.requested` ou `friend.accepted`.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [userId], properties: { userId: { type: integer, example: 2 } } } } }
+      responses:
+        '201': { description: Relation résultante, content: { application/json: { schema: { $ref: '#/components/schemas/RelationResult' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /friends/requests/{userId}/accept:
+    post:
+      tags: [Friends]
+      summary: Accepter une demande reçue
+      parameters: [{ $ref: '#/components/parameters/UserIdPath' }]
+      responses:
+        '200': { description: Amitié créée, content: { application/json: { schema: { $ref: '#/components/schemas/RelationResult' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /friends/requests/{userId}/decline:
+    post:
+      tags: [Friends]
+      summary: Refuser une demande reçue
+      parameters: [{ $ref: '#/components/parameters/UserIdPath' }]
+      responses:
+        '200': { description: Demande supprimée, content: { application/json: { schema: { $ref: '#/components/schemas/RelationResult' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /friends/{userId}:
+    delete:
+      tags: [Friends]
+      summary: Supprimer un ami
+      parameters: [{ $ref: '#/components/parameters/UserIdPath' }]
+      responses:
+        '200': { description: Amitié supprimée, content: { application/json: { schema: { $ref: '#/components/schemas/RelationResult' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /messages:
+    get:
+      tags: [Messages]
+      summary: Mes conversations (dernier message + non lus)
+      responses:
+        '200': { description: Conversations, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Conversation' } } } } }
+  /messages/unread:
+    get:
+      tags: [Messages]
+      summary: Nombre total de messages non lus
+      responses:
+        '200': { description: Compteur, content: { application/json: { schema: { $ref: '#/components/schemas/Count' } } } }
+  /messages/{userId}:
+    parameters: [{ $ref: '#/components/parameters/UserIdPath' }]
+    get:
+      tags: [Messages]
+      summary: Historique avec un utilisateur (100 derniers)
+      responses:
+        '200': { description: Messages, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Message' } } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Messages]
+      summary: Envoyer un message privé (amis uniquement)
+      description: Persiste le message puis publie `message.sent` ; NotificationService l'achemine vers la `PushQueue` puis le flux SSE du destinataire.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [content], properties: { content: { type: string, maxLength: 1000, example: Salut, on se voit demain ? } } } } }
+      responses:
+        '201': { description: Message envoyé, content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+  /messages/{userId}/read:
+    post:
+      tags: [Messages]
+      summary: Marquer la conversation comme lue
+      parameters: [{ $ref: '#/components/parameters/UserIdPath' }]
+      responses:
+        '200': { description: Nombre de messages mis à jour, content: { application/json: { schema: { type: object, properties: { updated: { type: integer } } } } } }
+  /notifications:
+    get:
+      tags: [Notifications]
+      summary: Mes notifications
+      responses:
+        '200': { description: Notifications et compteur de non lues, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/Notification' } }, count: { type: integer } } } } } }
+  /notifications/read:
+    post:
+      tags: [Notifications]
+      summary: Tout marquer comme lu
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { updated: { type: integer } } } } } }
+  /media:
+    post:
+      tags: [Media]
+      summary: Téléverser une image (data-URL base64, 2 Mo max)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [dataUrl], properties: { dataUrl: { type: string, example: 'data:image/png;base64,iVBORw0KGgo...' } } } } }
+      responses:
+        '201': { description: Image stockée, content: { application/json: { schema: { type: object, properties: { url: { type: string, example: /uploads/ab12cd.png }, size: { type: integer } } } } } }
+        '422': { $ref: '#/components/responses/Validation' }
+  /stream:
+    get:
+      tags: [Realtime]
+      summary: Flux temps réel Server-Sent Events
+      description: |
+        Connecteur `LiveStream`. Comme `EventSource` ne permet pas d'en-têtes, le jeton est passé en paramètre `token`.
+        Événements : `ready`, `message` ({message, from}), `notification` (Notification), `feed` ({postId, authorId}).
+      parameters: [{ name: token, in: query, required: true, schema: { type: string } }]
+      security: []
+      responses:
+        '200': { description: Flux SSE, content: { text/event-stream: { schema: { type: string } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /architecture:
+    get:
+      tags: [Architecture]
+      summary: Modèle d'architecture en cours d'exécution
+      description: Composants (état du cycle de vie, ports, métriques), connecteurs (rôles attachés, statistiques) et traces récentes.
+      responses:
+        '200': { description: Description du système, content: { application/json: { schema: { $ref: '#/components/schemas/ArchitectureModel' } } } }
+  /architecture/acme:
+    get:
+      tags: [Architecture]
+      summary: Spécification ACME source
+      responses:
+        '200': { description: Fichier mininet.acme, content: { text/plain: { schema: { type: string } } } }
+  /architecture/audit:
+    get:
+      tags: [Architecture]
+      summary: Journal d'audit des événements du bus (AuditLogger)
+      responses:
+        '200': { description: Statistiques et derniers événements, content: { application/json: { schema: { type: object } } } }
+  /architecture/stream:
+    get:
+      tags: [Architecture]
+      summary: Flux SSE des traces (appels, événements, files, HTTP, cycle de vie)
+      parameters: [{ name: token, in: query, required: true, schema: { type: string } }]
+      security: []
+      responses:
+        '200': { description: Flux SSE d'événements `trace`, content: { text/event-stream: { schema: { type: string } } } }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    UserId: { name: id, in: path, required: true, schema: { type: integer, minimum: 1 }, example: 1 }
+    UserIdPath: { name: userId, in: path, required: true, schema: { type: integer, minimum: 1 }, example: 2 }
+    PostId: { name: id, in: path, required: true, schema: { type: integer, minimum: 1 }, example: 1 }
+    Before: { name: before, in: query, schema: { type: integer }, description: Curseur de pagination — renvoie les éléments d'id inférieur }
+  responses:
+    BadRequest: { description: Requête invalide, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Unauthorized: { description: Authentification requise ou invalide, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Forbidden: { description: Action interdite, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    NotFound: { description: Ressource introuvable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Conflict: { description: Conflit, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Validation: { description: Données invalides, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, example: VALIDATION_ERROR }
+            message: { type: string }
+            details: { type: object, additionalProperties: true }
+    RegisterRequest:
+      type: object
+      required: [username, email, password]
+      properties:
+        username: { type: string, pattern: '^[a-zA-Z0-9_]{3,20}$' }
+        email: { type: string, format: email }
+        displayName: { type: string, maxLength: 40 }
+        password: { type: string, minLength: 6, format: password }
+    LoginRequest:
+      type: object
+      required: [login, password]
+      properties:
+        login: { type: string, description: Pseudo ou email }
+        password: { type: string, format: password }
+    AuthResponse:
+      type: object
+      properties:
+        token: { type: string, description: JWT valable 7 jours }
+        user: { $ref: '#/components/schemas/Me' }
+    User:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        username: { type: string, example: cheikh }
+        displayName: { type: string, example: cheikh Durand }
+        bio: { type: string }
+        avatarColor: { type: string, example: '#7c5cff' }
+        createdAt: { type: integer, description: Timestamp ms }
+    Me:
+      allOf:
+        - { $ref: '#/components/schemas/User' }
+        - { type: object, properties: { email: { type: string, format: email } } }
+    Profile:
+      allOf:
+        - { $ref: '#/components/schemas/User' }
+        - type: object
+          properties:
+            stats: { type: object, properties: { posts: { type: integer }, friends: { type: integer } } }
+            relation: { $ref: '#/components/schemas/Relation' }
+    Relation: { type: string, enum: [self, none, friends, pending_out, pending_in] }
+    RelationResult: { type: object, properties: { relation: { $ref: '#/components/schemas/Relation' } } }
+    ProfileUpdate:
+      type: object
+      properties:
+        displayName: { type: string, maxLength: 40 }
+        bio: { type: string, maxLength: 160 }
+        avatarColor: { type: string, pattern: '^#[0-9a-fA-F]{6}$' }
+    Suggestion:
+      allOf:
+        - { $ref: '#/components/schemas/User' }
+        - { type: object, properties: { mutualFriends: { type: integer }, reason: { type: string } } }
+    PostCreate:
+      type: object
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [text, image, link] }
+        content: { type: string, maxLength: 280 }
+        mediaUrl: { type: string, description: Requis si kind=image }
+        linkUrl: { type: string, format: uri, description: Requis si kind=link }
+    Author:
+      type: object
+      properties: { id: { type: integer }, username: { type: string }, displayName: { type: string }, avatarColor: { type: string } }
+    Post:
+      type: object
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [text, image, link] }
+        content: { type: string }
+        mediaUrl: { type: string, nullable: true }
+        linkUrl: { type: string, nullable: true }
+        createdAt: { type: integer }
+        likes: { type: integer }
+        comments: { type: integer }
+        likedByMe: { type: boolean }
+        author: { $ref: '#/components/schemas/Author' }
+    FeedPage:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Post' } }
+        nextBefore: { type: integer, nullable: true, description: Curseur pour la page suivante }
+    Comment:
+      type: object
+      properties: { id: { type: integer }, postId: { type: integer }, content: { type: string }, createdAt: { type: integer }, author: { $ref: '#/components/schemas/Author' } }
+    Message:
+      type: object
+      properties: { id: { type: integer }, senderId: { type: integer }, recipientId: { type: integer }, content: { type: string }, createdAt: { type: integer }, readAt: { type: integer, nullable: true } }
+    Conversation:
+      type: object
+      properties:
+        peer: { $ref: '#/components/schemas/User' }
+        unread: { type: integer }
+        lastMessage: { type: object, properties: { content: { type: string }, createdAt: { type: integer }, fromMe: { type: boolean } } }
+    Notification:
+      type: object
+      properties:
+        id: { type: integer }
+        type: { type: string, enum: [like, comment, friend_request, friend_accept] }
+        data: { type: object, properties: { actor: { $ref: '#/components/schemas/User' }, postId: { type: integer, nullable: true } } }
+        read: { type: boolean }
+        createdAt: { type: integer }
+    Count: { type: object, properties: { count: { type: integer } } }
+    ArchitectureModel:
+      type: object
+      properties:
+        system: { type: string, example: MiniNet }
+        family: { type: string, example: MiniNetFam }
+        startOrder: { type: array, items: { type: string } }
+        components:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              state: { type: string, enum: [CREATED, ENCAPSULATED, DEPLOYED, CONNECTED, STARTED, STOPPED] }
+              layer: { type: string }
+              description: { type: string }
+              metrics: { type: object, additionalProperties: true }
+              ports: { type: array, items: { type: object, additionalProperties: true } }
+              history: { type: array, items: { type: object, additionalProperties: true } }
+        connectors:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              type: { type: string, enum: [ProcedureCall, EventBus, MessageQueue, RestConnector, StreamConnector] }
+              attached: { type: array, items: { type: object, additionalProperties: true } }
+              stats: { type: object, additionalProperties: true }
+        recentTraces: { type: array, items: { type: object, additionalProperties: true } }

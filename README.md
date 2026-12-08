@@ -28,7 +28,6 @@ public/                       Composant WebClient (SPA : index.html, style.css, 
 scripts/                      seed, check-conformance, acme-scaffold
 test/                         Tests d'intégration et de conformité
 docs/ARCHITECTURE.md          Document d'architecture (diagrammes Mermaid)
-docs/SOUTENANCE.md            Plan de présentation + script de démo
 ```
 
 ## Idée directrice

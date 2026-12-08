@@ -1,0 +1,246 @@
+/*
+ * ============================================================================
+ *  MiniNet — Description architecturale ACME (sous-ensemble exécutable)
+ *  Projet ASA 2025/2026 — Architecture à base de Composants & Connecteurs
+ * ----------------------------------------------------------------------------
+ *  Ce fichier est la SOURCE DE VÉRITÉ : le démarrage (src/server.js → Host.assemble)
+ *  lit ce fichier pour instancier, encapsuler, déployer et CONNECTER les composants.
+ *  `npm run check:arch` vérifie sa conformité avec le code (ports, méthodes, topics, isolation).
+ *
+ *  Styles/connecteurs :
+ *    ProcedureCall  appel synchrone requête/réponse      (rôles caller → callee)
+ *    EventBus       bus logiciel publish/subscribe async (publisher → subscriber)
+ *    MessageQueue   file asynchrone point-à-point        (producer → consumer)
+ *    RestConnector  HTTP/REST                            (client → server)
+ *    StreamConnector Server-Sent Events (push serveur)   (producer → consumer)
+ *
+ *  Architecture multi-niveaux :
+ *    presentation : WebClient
+ *    api          : ApiGateway, RealtimeGateway
+ *    business     : UserManager, PostManager, FriendshipManager, FeedService,
+ *                   MessageService, NotificationService, RecommendationService
+ *    infrastructure: AuthService, ContentModerator, AuditLogger
+ *    data         : Storage (SQLite), MediaStore (fichiers)
+ * ============================================================================
+ */
+Family MiniNetFam = {
+  Port Type ProvidedPort; Port Type RequiredPort; Port Type PublishPort; Port Type SubscribePort; Port Type ProducerPort; Port Type ConsumerPort;
+  Port Type HttpClientPort; Port Type HttpServerPort; Port Type StreamClientPort; Port Type StreamServerPort;
+  Component Type ClientT; Component Type GatewayT; Component Type BusinessT; Component Type InfraT; Component Type DataT;
+  Connector Type ProcedureCall = { Role caller; Role callee; };
+  Connector Type EventBus = { Role publisher; Role subscriber; };
+  Connector Type MessageQueue = { Role producer; Role consumer; };
+  Connector Type RestConnector = { Role client; Role server; };
+  Connector Type StreamConnector = { Role consumer; Role producer; };
+}
+
+System MiniNet : MiniNetFam = {
+  Component WebClient : ClientT = {
+    Port http : HttpClientPort = { Property protocol = "HTTP/REST"; };
+    Port stream : StreamClientPort = { Property protocol = "SSE"; };
+    Property layer = "presentation";
+    Property source = "src/components/WebClient.js";
+  };
+  Component ApiGateway : GatewayT = {
+    Port http : HttpServerPort = { Property protocol = "HTTP/REST"; };
+    Port users : RequiredPort = { Property interface = "IUsers"; };
+    Port auth : RequiredPort = { Property interface = "IAuth"; };
+    Port posts : RequiredPort = { Property interface = "IPosts"; };
+    Port friends : RequiredPort = { Property interface = "IFriends"; };
+    Port feed : RequiredPort = { Property interface = "IFeed"; };
+    Port messages : RequiredPort = { Property interface = "IMessages"; };
+    Port notifications : RequiredPort = { Property interface = "INotifications"; };
+    Port recommendations : RequiredPort = { Property interface = "IRecommendations"; };
+    Port media : RequiredPort = { Property interface = "IMedia"; };
+    Port realtime : RequiredPort = { Property interface = "IRealtime"; };
+    Port audit : RequiredPort = { Property interface = "IAudit"; };
+    Property layer = "api";
+    Property source = "src/components/ApiGateway.js";
+  };
+  Component RealtimeGateway : GatewayT = {
+    Port api : ProvidedPort = { Property interface = "IRealtime"; Property methods = "openStream,openArchitectureStream,connectedUsers"; };
+    Port friends : RequiredPort = { Property interface = "IFriendship"; };
+    Port subscribe : SubscribePort = { Property topics = "post.created"; };
+    Port pushIn : ConsumerPort = { Property queue = "push"; };
+    Port stream : StreamServerPort = { Property protocol = "SSE"; };
+    Property layer = "api";
+    Property source = "src/components/RealtimeGateway.js";
+  };
+  Component UserManager : BusinessT = {
+    Port api : ProvidedPort = { Property interface = "IUserManager"; Property methods = "register,login,getSelf,getProfile,searchUsers,updateProfile"; };
+    Port storage : RequiredPort = { Property interface = "IStorage"; };
+    Port auth : RequiredPort = { Property interface = "IAuth"; };
+    Port publish : PublishPort = { Property topics = "user.registered"; };
+    Property layer = "business";
+    Property source = "src/components/UserManager.js";
+  };
+  Component PostManager : BusinessT = {
+    Port api : ProvidedPort = { Property interface = "IPostManager"; Property methods = "createPost,getPost,deletePost,listUserPosts,like,unlike,addComment,listComments"; };
+    Port storage : RequiredPort = { Property interface = "IStorage"; };
+    Port moderation : RequiredPort = { Property interface = "IModeration"; };
+    Port publish : PublishPort = { Property topics = "post.created,post.deleted,post.liked,post.commented"; };
+    Property layer = "business";
+    Property source = "src/components/PostManager.js";
+  };
+  Component FriendshipManager : BusinessT = {
+    Port api : ProvidedPort = { Property interface = "IFriendship"; Property methods = "sendRequest,accept,decline,remove,listFriends,listFriendIds,incoming,outgoing,relation"; };
+    Port storage : RequiredPort = { Property interface = "IStorage"; };
+    Port publish : PublishPort = { Property topics = "friend.requested,friend.accepted,friend.removed"; };
+    Property layer = "business";
+    Property source = "src/components/FriendshipManager.js";
+  };
+  Component FeedService : BusinessT = {
+    Port api : ProvidedPort = { Property interface = "IFeed"; Property methods = "getFeed"; };
+    Port storage : RequiredPort = { Property interface = "IStorage"; };
+    Port friends : RequiredPort = { Property interface = "IFriendship"; };
+    Property layer = "business";
+    Property source = "src/components/FeedService.js";
+  };
+  Component MessageService : BusinessT = {
+    Port api : ProvidedPort = { Property interface = "IMessageService"; Property methods = "send,history,conversations,markRead,unreadCount"; };
+    Port storage : RequiredPort = { Property interface = "IStorage"; };
+    Port friends : RequiredPort = { Property interface = "IFriendship"; };
+    Port moderation : RequiredPort = { Property interface = "IModeration"; };
+    Port publish : PublishPort = { Property topics = "message.sent"; };
+    Property layer = "business";
+    Property source = "src/components/MessageService.js";
+  };
+  Component NotificationService : BusinessT = {
+    Port api : ProvidedPort = { Property interface = "INotifications"; Property methods = "list,markAllRead,unreadCount"; };
+    Port storage : RequiredPort = { Property interface = "IStorage"; };
+    Port subscribe : SubscribePort = { Property topics = "post.liked,post.commented,friend.requested,friend.accepted,message.sent"; };
+    Port pushOut : ProducerPort = { Property queue = "push"; };
+    Property layer = "business";
+    Property source = "src/components/NotificationService.js";
+  };
+  Component RecommendationService : BusinessT = {
+    Port api : ProvidedPort = { Property interface = "IRecommendation"; Property methods = "suggestFriends,trending"; };
+    Port storage : RequiredPort = { Property interface = "IStorage"; };
+    Port friends : RequiredPort = { Property interface = "IFriendship"; };
+    Port subscribe : SubscribePort = { Property topics = "friend.accepted,friend.removed"; };
+    Property layer = "business";
+    Property source = "src/components/RecommendationService.js";
+  };
+  Component ContentModerator : InfraT = {
+    Port api : ProvidedPort = { Property interface = "IModeration"; Property methods = "checkText,checkUrl"; };
+    Property layer = "infrastructure";
+    Property source = "src/components/ContentModerator.js";
+  };
+  Component AuthService : InfraT = {
+    Port api : ProvidedPort = { Property interface = "IAuth"; Property methods = "hashPassword,verifyPassword,signToken,verifyToken"; };
+    Property layer = "infrastructure";
+    Property source = "src/components/AuthService.js";
+  };
+  Component MediaStore : DataT = {
+    Port api : ProvidedPort = { Property interface = "IMedia"; Property methods = "saveImage"; };
+    Property layer = "data";
+    Property source = "src/components/MediaStore.js";
+  };
+  Component AuditLogger : InfraT = {
+    Port api : ProvidedPort = { Property interface = "IAudit"; Property methods = "recent,stats"; };
+    Port subscribe : SubscribePort = { Property topics = "#"; };
+    Property layer = "infrastructure";
+    Property source = "src/components/AuditLogger.js";
+  };
+  Component Storage : DataT = {
+    Port data : ProvidedPort = { Property interface = "IStorage"; Property methods = "createUser,getUserById,getUserByLogin,getUsersByIds,searchUsers,listNewestUsers,updateUser,getUserStats,createPost,getPost,deletePost,listPostsByUser,listPostsByUsers,listTrending,addLike,removeLike,addComment,listComments,getFriendship,createFriendRequest,acceptFriendship,deleteFriendship,listFriends,listFriendIds,listIncomingRequests,listOutgoingRequests,createMessage,listConversation,listConversations,markMessagesRead,countUnreadMessages,createNotification,listNotifications,markNotificationsRead,countUnreadNotifications"; };
+    Property layer = "data";
+    Property source = "src/components/Storage.js";
+  };
+  Connector ApiGateway_users__UserManager : ProcedureCall = new ProcedureCall;
+  Connector ApiGateway_auth__AuthService : ProcedureCall = new ProcedureCall;
+  Connector ApiGateway_posts__PostManager : ProcedureCall = new ProcedureCall;
+  Connector ApiGateway_friends__FriendshipManager : ProcedureCall = new ProcedureCall;
+  Connector ApiGateway_feed__FeedService : ProcedureCall = new ProcedureCall;
+  Connector ApiGateway_messages__MessageService : ProcedureCall = new ProcedureCall;
+  Connector ApiGateway_notifications__NotificationService : ProcedureCall = new ProcedureCall;
+  Connector ApiGateway_recommendations__RecommendationService : ProcedureCall = new ProcedureCall;
+  Connector ApiGateway_media__MediaStore : ProcedureCall = new ProcedureCall;
+  Connector ApiGateway_realtime__RealtimeGateway : ProcedureCall = new ProcedureCall;
+  Connector ApiGateway_audit__AuditLogger : ProcedureCall = new ProcedureCall;
+  Connector UserManager_storage__Storage : ProcedureCall = new ProcedureCall;
+  Connector UserManager_auth__AuthService : ProcedureCall = new ProcedureCall;
+  Connector PostManager_storage__Storage : ProcedureCall = new ProcedureCall;
+  Connector PostManager_moderation__ContentModerator : ProcedureCall = new ProcedureCall;
+  Connector FriendshipManager_storage__Storage : ProcedureCall = new ProcedureCall;
+  Connector FeedService_storage__Storage : ProcedureCall = new ProcedureCall;
+  Connector FeedService_friends__FriendshipManager : ProcedureCall = new ProcedureCall;
+  Connector MessageService_storage__Storage : ProcedureCall = new ProcedureCall;
+  Connector MessageService_friends__FriendshipManager : ProcedureCall = new ProcedureCall;
+  Connector MessageService_moderation__ContentModerator : ProcedureCall = new ProcedureCall;
+  Connector NotificationService_storage__Storage : ProcedureCall = new ProcedureCall;
+  Connector RecommendationService_storage__Storage : ProcedureCall = new ProcedureCall;
+  Connector RecommendationService_friends__FriendshipManager : ProcedureCall = new ProcedureCall;
+  Connector RealtimeGateway_friends__FriendshipManager : ProcedureCall = new ProcedureCall;
+  Connector MiniNetBus : EventBus = new EventBus;
+  Connector PushQueue : MessageQueue = new MessageQueue;
+  Connector RestApi : RestConnector = new RestConnector;
+  Connector LiveStream : StreamConnector = new StreamConnector;
+
+  Attachments {
+    ApiGateway.users to ApiGateway_users__UserManager.caller;
+    UserManager.api to ApiGateway_users__UserManager.callee;
+    ApiGateway.auth to ApiGateway_auth__AuthService.caller;
+    AuthService.api to ApiGateway_auth__AuthService.callee;
+    ApiGateway.posts to ApiGateway_posts__PostManager.caller;
+    PostManager.api to ApiGateway_posts__PostManager.callee;
+    ApiGateway.friends to ApiGateway_friends__FriendshipManager.caller;
+    FriendshipManager.api to ApiGateway_friends__FriendshipManager.callee;
+    ApiGateway.feed to ApiGateway_feed__FeedService.caller;
+    FeedService.api to ApiGateway_feed__FeedService.callee;
+    ApiGateway.messages to ApiGateway_messages__MessageService.caller;
+    MessageService.api to ApiGateway_messages__MessageService.callee;
+    ApiGateway.notifications to ApiGateway_notifications__NotificationService.caller;
+    NotificationService.api to ApiGateway_notifications__NotificationService.callee;
+    ApiGateway.recommendations to ApiGateway_recommendations__RecommendationService.caller;
+    RecommendationService.api to ApiGateway_recommendations__RecommendationService.callee;
+    ApiGateway.media to ApiGateway_media__MediaStore.caller;
+    MediaStore.api to ApiGateway_media__MediaStore.callee;
+    ApiGateway.realtime to ApiGateway_realtime__RealtimeGateway.caller;
+    RealtimeGateway.api to ApiGateway_realtime__RealtimeGateway.callee;
+    ApiGateway.audit to ApiGateway_audit__AuditLogger.caller;
+    AuditLogger.api to ApiGateway_audit__AuditLogger.callee;
+    UserManager.storage to UserManager_storage__Storage.caller;
+    Storage.data to UserManager_storage__Storage.callee;
+    UserManager.auth to UserManager_auth__AuthService.caller;
+    AuthService.api to UserManager_auth__AuthService.callee;
+    PostManager.storage to PostManager_storage__Storage.caller;
+    Storage.data to PostManager_storage__Storage.callee;
+    PostManager.moderation to PostManager_moderation__ContentModerator.caller;
+    ContentModerator.api to PostManager_moderation__ContentModerator.callee;
+    FriendshipManager.storage to FriendshipManager_storage__Storage.caller;
+    Storage.data to FriendshipManager_storage__Storage.callee;
+    FeedService.storage to FeedService_storage__Storage.caller;
+    Storage.data to FeedService_storage__Storage.callee;
+    FeedService.friends to FeedService_friends__FriendshipManager.caller;
+    FriendshipManager.api to FeedService_friends__FriendshipManager.callee;
+    MessageService.storage to MessageService_storage__Storage.caller;
+    Storage.data to MessageService_storage__Storage.callee;
+    MessageService.friends to MessageService_friends__FriendshipManager.caller;
+    FriendshipManager.api to MessageService_friends__FriendshipManager.callee;
+    MessageService.moderation to MessageService_moderation__ContentModerator.caller;
+    ContentModerator.api to MessageService_moderation__ContentModerator.callee;
+    NotificationService.storage to NotificationService_storage__Storage.caller;
+    Storage.data to NotificationService_storage__Storage.callee;
+    RecommendationService.storage to RecommendationService_storage__Storage.caller;
+    Storage.data to RecommendationService_storage__Storage.callee;
+    RecommendationService.friends to RecommendationService_friends__FriendshipManager.caller;
+    FriendshipManager.api to RecommendationService_friends__FriendshipManager.callee;
+    RealtimeGateway.friends to RealtimeGateway_friends__FriendshipManager.caller;
+    FriendshipManager.api to RealtimeGateway_friends__FriendshipManager.callee;
+    RealtimeGateway.subscribe to MiniNetBus.subscriber;
+    UserManager.publish to MiniNetBus.publisher;
+    PostManager.publish to MiniNetBus.publisher;
+    FriendshipManager.publish to MiniNetBus.publisher;
+    MessageService.publish to MiniNetBus.publisher;
+    NotificationService.subscribe to MiniNetBus.subscriber;
+    RecommendationService.subscribe to MiniNetBus.subscriber;
+    AuditLogger.subscribe to MiniNetBus.subscriber;
+    NotificationService.pushOut to PushQueue.producer;
+    RealtimeGateway.pushIn to PushQueue.consumer;
+    WebClient.http to RestApi.client;
+    ApiGateway.http to RestApi.server;
+    WebClient.stream to LiveStream.consumer;
+    RealtimeGateway.stream to LiveStream.producer;
+  };
+}
